@@ -291,6 +291,7 @@
  *	23-DEC-2026 Modernization to current versions of OpenVMS x86 and modern keyboards
  *		- Startup with active panel in current DCL default directory
  *		- Display file sizes in blocks or human-readable units according to SET PROCESS/UNITS
+ *		- Add fast Esc support alongside KP0 in F1 mode and update F9 help
  *
 */
 
@@ -787,6 +788,8 @@ main(int argc,char *argv[])
 	if ((argc > 1) && (strcmp(argv[1],"f1") == 0))
 	{
 		fx_key[1] =SMG$K_TRM_F1;
+		vtfm_bgt[107]=
+		" ESCAPE:    <Esc>/<KP0>    Refresh screen                       ^R  ";
 		fx_key[2] =SMG$K_TRM_F2;
 		fx_key[3] =SMG$K_TRM_F3;
 		fx_key[4] =SMG$K_TRM_F4;
@@ -3117,6 +3120,93 @@ int	*cok_did_pp,
 	SMG$CHANGE_RENDITION(cok_did_pp,&4,&bar_col,&1,&bar_width);
 }
 
+/* PuTTY / VT200, 7-bit control sequences. Only used in F1 dialogs.
+ * No IO$M_ESCAPE: Esc alone must reach us before the next key.
+ * Zero terminator mask: even CR is returned as data.
+ */
+/* Only the byte following ESC needs a short disambiguation delay. */
+#define VTFM_ESC_WAIT_MS 60
+
+static int dialog_byte(unsigned short chan,int timed)
+{
+	unsigned int mask[2]={0,0};
+	unsigned short iosb[4]={0,0,0,0};
+	unsigned char data[8]={0};
+	unsigned int func=IO$_READVBLK|IO$M_NOECHO|IO$M_NOFILTR;
+	int status;
+
+	if (timed) func|=IO$M_TIMED;
+	status=SYS$QIOW(0,chan,func,iosb,0,0,data,1,
+			timed==2 ? 0 : 1,mask,0,0);
+	if (!(status & 1)) return -2;
+	if (timed && iosb[0]==SS$_TIMEOUT && iosb[1]==0) return -1;
+	if (!(iosb[0] & 1) && iosb[0]!=SS$_TIMEOUT) return -2;
+	return data[0];
+}
+
+/* P3=0 polls typeahead. Only wait if the prefix is not queued.
+ * Once CSI/SS3 has started keep the longer inter-byte timeout. */
+static int dialog_prefix(unsigned short chan)
+{
+	int c=dialog_byte(chan,2);
+	if (c!=-1) return c;
+	if (usleep(VTFM_ESC_WAIT_MS*1000u)!=0)
+		return dialog_byte(chan,1);
+	return dialog_byte(chan,2);
+}
+
+/* Consume a whole CSI or SS3 key, never treating a function-key
+ * suffix as input text or as confirmation of an operation. */
+static int dialog_key(unsigned short chan)
+{
+	int c,prefix,n;
+
+	c=dialog_byte(chan,0);
+	if (c!=27) return c;
+	prefix=dialog_prefix(chan);
+	if (prefix==-1) return SMG$K_TRM_KP0;
+	if (prefix<0) return -2;
+	if (prefix!='[' && prefix!='O') return SMG$K_TRM_KP0;
+
+	for (n=0;n<32;n++)
+	{
+		c=dialog_byte(chan,1);
+		if (c<0) return c;
+		if (c>=0x40 && c<=0x7e) break;
+		if (c<0x20 || c>0x3f) return -1;
+	}
+	if (n==32) return -1;
+	if (prefix=='O' && c=='p') return SMG$K_TRM_KP0;
+	if (prefix=='O' && c=='M') return SMG$K_TRM_CR;
+	if (prefix=='O' && c=='S') return SMG$K_TRM_PF4;
+	switch (c)
+	{
+	case 'A': return SMG$K_TRM_UP;
+	case 'B': return SMG$K_TRM_DOWN;
+	case 'C': return SMG$K_TRM_RIGHT;
+	case 'D': return SMG$K_TRM_LEFT;
+	}
+	return -1;
+}
+
+static void read_dialog_key(void)
+{
+	$DESCRIPTOR(command_dev,"SYS$COMMAND");
+	unsigned short chan=0;
+	int c;
+
+	if (fx_key[1]!=SMG$K_TRM_F1 ||
+		!(SYS$ASSIGN(&command_dev,&chan,0,0) & 1))
+	{
+		SMG$READ_KEYSTROKE(&keyb_id,&key_pr);
+		return;
+	}
+	c=dialog_key(chan);
+	SYS$DASSGN(chan);
+	if (c==-2) c=SMG$K_TRM_KP0;
+	key_pr=(short)c;
+}
+
 void cok_handler(cok_did_pp,title_str,text_str,s_row,s_col,menu_sw)
 char	*title_str,		/* \0-terminated string */
 	*text_str;		/* \0-terminated string */
@@ -3208,7 +3298,7 @@ int	*cok_did_pp,
 
 		do
 		{
-			SMG$READ_KEYSTROKE(&keyb_id,&key_pr);
+			read_dialog_key();
 
 		switch (key_pr)
 		{
@@ -3344,7 +3434,7 @@ int	disp_id,
 
 	do
 	{
-		SMG$READ_KEYSTROKE(&keyb_id,&key_pr);
+		read_dialog_key();
 
 		switch (key_pr)
 		{
@@ -6792,7 +6882,7 @@ int	fkey_win_rqua;
 
 	SMG$SET_CURSOR_ABS(&comm_w,&1,&comm_col);
 
-	SMG$READ_KEYSTROKE(&keyb_id,&key_pr);
+	read_dialog_key();
 
 	SMG$DELETE_VIRTUAL_DISPLAY(&pak_disp_id);
 

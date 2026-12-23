@@ -1,0 +1,44 @@
+;
+; VTfm 2.3-A - OpenVMS x86-64
+; Architecture definitions based on SYS$LIBRARY:ARCH_DEFS.MAR
+; OpenVMS V9.2-3
+;
+;ALPHA   = 0
+;EVAX    = 0
+;IA64    = 0
+X86_64   = 1
+IA64_OR_X86_64 = 1
+;ALPHA_OR_IA64 = 0
+;
+BIGPAGE  = 1
+;
+AXTOOLS  = 0
+IXTOOLS  = 0
+;
+IXVMS    = 0
+AXVMS    = 0
+;
+XCVMS    = 0
+ICVMS    = 0
+;
+ADDRESSBITS = 32
+;
+; End of ARCH_DEFS
+;
+        .TITLE  Table definitions for fspec parse
+
+$TPADEF
+$INIT_STATE     FSPEC_ST_TBL, FSPEC_KW_TBL
+
+$STATE  FSPEC_BEG
+$TRAN   TPA$_FILESPEC,  FSPEC_END
+$TRAN   TPA$_STRING,    TPA$_FAIL
+$TRAN   TPA$_EOS,       TPA$_FAIL
+
+$STATE  FSPEC_END
+$TRAN   TPA$_STRING,    TPA$_FAIL
+$TRAN   TPA$_EOS,       TPA$_EXIT
+
+$END_STATE
+
+        .END

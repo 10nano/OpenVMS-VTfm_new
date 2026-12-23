@@ -290,6 +290,7 @@
  *
  *	23-DEC-2026 Modernization to current versions of OpenVMS x86 and modern keyboards
  *		- Startup with active panel in current DCL default directory
+ *		- Display file sizes in blocks or human-readable units according to SET PROCESS/UNITS
  *
 */
 
@@ -317,6 +318,7 @@
 #include <fscndef.h>
 #include <iodef.h>
 #include <syidef.h>
+#include <jpidef.h>
 #include <tt2def.h>
 #include <libfildef.h>
 #include <lnmdef.h>
@@ -350,6 +352,7 @@ extern int	LIB$CREATE_DIR(),
 		LIB$FIND_FILE(),
 		LIB$FIND_FILE_END(),
 		LIB$GETDVI(),
+		LIB$GETJPI(),
 		LIB$GETSYI(),
 		LIB$SET_LOGICAL(),
 		LIB$SPAWN(),
@@ -1217,6 +1220,16 @@ int	dir_sw;
 	cur_dir_parms[alt_dir].sel_fqua=0;
 }
 
+/* Read SET PROCESS/UNITS once. Ctrl+B remains local to VTfm. */
+static void process_size_units(void)
+{
+	int item=JPI$_UNITS;
+	unsigned int units=0;
+
+	if (LIB$GETJPI(&item,0,0,&units) & 1)
+		fsm_unit=(units == 0); /* 0 blocks, 1 bytes in OpenVMS */
+}
+
 void start_session()
 {
 	int	i,
@@ -1308,6 +1321,7 @@ void start_session()
 	cursor_to_br();
 
 	restore_envir();
+	process_size_units();
 
 	SMG$ERASE_PASTEBOARD(&pstb_id);
 
@@ -2028,6 +2042,33 @@ int	dir_sw;
 		ring_bell(1);
 }
 
+/* Scale used 512-byte blocks, truncating to two decimal places. */
+static void format_used_size(char *out,unsigned int blocks,int block_mode)
+{
+	static const char *suffix[]={"KB","MB","GB","TB"};
+	unsigned int unit=0,whole,fraction;
+	unsigned long long divisor=2;
+
+	if (block_mode)
+	{
+		sprintf(out,"%u block%s",blocks,blocks == 1 ? "" : "s");
+		return;
+	}
+
+	while (unit < 3 && blocks >= divisor*1024)
+	{
+		divisor*=1024;
+		unit++;
+	}
+
+	whole=(unsigned int)(blocks/divisor);
+	fraction=(unsigned int)((blocks%divisor)*100/divisor);
+	if (fraction)
+		sprintf(out,"%u.%02u%s",whole,fraction,suffix[unit]);
+	else
+		sprintf(out,"%u%s",whole,suffix[unit]);
+}
+
 void disp_file_stat(dir_sw)
 int	dir_sw;
 {
@@ -2042,7 +2083,7 @@ int	dir_sw;
 		f_uchar=0,
 		rms_ret_st;
 
-	double	fsize;
+	unsigned int used_blocks=0;
 
 	struct
 	{
@@ -2130,8 +2171,10 @@ int	dir_sw;
 		{
 			cur_dir_cont[dir_sw][i]->file_type=1;
 
-			fsize=in_xabfhc.xab$l_ebk-1;
-			fsize=fsize*512+in_xabfhc.xab$w_ffb;
+			/* EBK is the EOF block. Count it only if partly used. */
+			used_blocks=(unsigned int)in_xabfhc.xab$l_ebk;
+			if (used_blocks && in_xabfhc.xab$w_ffb == 0)
+				used_blocks--;
 		}
 			SYS$CLOSE(&in_fab);
 	}
@@ -2167,38 +2210,7 @@ int	dir_sw;
 				strcpy(fsize_str,vtfm_bgt[18]);
 				break;
 		case	1:
-				if (fsm_unit)
-				{
-					j=fsize/512;
-					l=fmod(fsize,512);
-
-					if (l) j++;
-
-					sprintf(fsize_str,"%u %s",
-							j,vtfm_bgt[55]);
-
-					if (j != 1) strcat(fsize_str,"s");
-				}
-				else
-				{
-					if (fsize < 1000000000000.0)
-						sprintf(fsize_str,"%s %s",
-							fcvt(fsize,0,&0,&j),
-								vtfm_bgt[57]);
-					else
-					{
-						j=fsize/1024;
-						l=fmod(fsize,1024);
-
-						if (l) j++;
-
-						sprintf(fsize_str,"%uK %s",
-							j,vtfm_bgt[57]);
-					}
-
-					if (fsize != 1) strcat(fsize_str,"s");
-				}
-
+				format_used_size(fsize_str,used_blocks,fsm_unit);
 				break;
 		case	2:
 				strcpy(fsize_str,vtfm_bgt[20]);

@@ -292,6 +292,7 @@
  *		- Startup with active panel in current DCL default directory
  *		- Display file sizes in blocks or human-readable units according to SET PROCESS/UNITS
  *		- Add fast Esc support alongside KP0 in F1 mode and update F9 help
+ *		- Display the current default device and directory on exit
  *
 */
 
@@ -1386,6 +1387,7 @@ void start_session()
 
 void end_session()
 {
+	char	current_dir[4096];
 	int	cok_disp_id;
 
 	cok_handler(&cok_disp_id,vtfm_bgt[59],
@@ -1398,6 +1400,10 @@ void end_session()
 	{
 		clear_terminal();
 		save_envir();
+
+		printf("\033[2;1HCurrent default: %s\n\n",
+			getcwd(current_dir,sizeof(current_dir),1) != NULL ?
+			current_dir : cur_dir_parms[oper_dir].dir_spec);
 
 		free_dir_memory(1,0);
 		free_dir_memory(1,1);

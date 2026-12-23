@@ -282,7 +282,19 @@
 **		  correspondent utility in VTfm command line).
 */
 
+/*
+ *	Author: Jerzy Wrobel Poland
+ *	E-mail: jerzy.wrobel@protonmail.com
+ *			/ I am not mentioning the name of the town because 
+ *			  I am afraid of low-flying Russian missiles /
+ *
+ *	23-DEC-2026 Modernization to current versions of OpenVMS x86 and modern keyboards
+ *		- Startup with active panel in current DCL default directory
+ *
+*/
+
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stat.h>
@@ -6932,6 +6944,8 @@ void restore_envir()
 		dname[3200];
 
 	int	i,
+		cwd_ok,
+		restore_cursor=1,
 		alt_dir,
 		bdate,
 		err_sw=1;
@@ -6968,13 +6982,24 @@ void restore_envir()
 		if (cfg_file)
 			fclose(cfg_file);
 
+	/* Use the DCL default before VTfm changes the process directory. */
+	cwd_ok=(getcwd(dir_name,sizeof(dir_name),1) != NULL);
+	if (cwd_ok)
+	{
+		chg_dir_brack_comma(dir_name);
+		str_toupper(dir_name);
+		cwd_ok=(strstr(dir_name,":[") != NULL &&
+			dir_name[strlen(dir_name)-1] == ']');
+	}
+
 	if (err_sw)
 	{
 		pan_orient=oper_dir=0; fsm_unit=1;
 
 		for (i=0; i <= 1; i++)
 		{
-			strcpy(cur_dir_parms[i].dir_spec,getenv("HOME"));
+			strcpy(cur_dir_parms[i].dir_spec,
+				cwd_ok ? dir_name : getenv("HOME"));
 			strcpy(cur_dir_parms[i].find_spec,vtfm_bgt[47]);
 			strcpy(cur_dir_parms[i].sel_spec,vtfm_bgt[47]);
 			cur_dir_parms[i].dir_cpos=0;
@@ -6987,13 +7012,25 @@ void restore_envir()
 		str_toupper(cur_dir_parms[i].dir_spec);
 	}
 
+	/* A filter and cursor from another directory are not valid here. */
+	if (!err_sw && cwd_ok &&
+		strcmp(cur_dir_parms[oper_dir].dir_spec,dir_name) != 0)
+	{
+		strcpy(cur_dir_parms[oper_dir].dir_spec,dir_name);
+		strcpy(cur_dir_parms[oper_dir].find_spec,vtfm_bgt[47]);
+		strcpy(cur_dir_parms[oper_dir].sel_spec,vtfm_bgt[47]);
+		cur_dir_parms[oper_dir].dir_cpos=0;
+		restore_cursor=0;
+	}
+
 	read_dir(oper_dir);
 
 	if (err_sw)
 		dup_dir_cont(oper_dir);
 	else
 	{
-		if (rest_cur_dir_cont[oper_dir].file_type >= 0)
+		if (restore_cursor &&
+			rest_cur_dir_cont[oper_dir].file_type >= 0)
 			find_dir_cpos(oper_dir,
 				rest_cur_dir_cont[oper_dir].file_spec);
 

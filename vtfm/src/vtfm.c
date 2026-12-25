@@ -294,6 +294,9 @@
  *		- Add fast Esc support alongside KP0 in F1 mode and update F9 help
  *		- Display the current default device and directory on exit
  *
+ *	25-DEC-2026
+ *		- Show selected files and directories in bold alongside the asterisk
+ *
 */
 
 #include <stdio.h>
@@ -1882,10 +1885,19 @@ int	dir_sw;
 	}
 }
 
+/* Selection and the reverse-video cursor are independent attributes. */
+static int file_rendition(int dir_sw,int dir_cpos)
+{
+	return cur_dir_cont[dir_sw][dir_cpos]->file_selp == '*' ?
+		SMG$M_BOLD : SMG$M_NORMAL;
+}
+
 void disp_ext_fspec(dir_sw,dir_cpos)
 int	dir_sw,
 	dir_cpos;
 {
+	int	rendition=file_rendition(dir_sw,dir_cpos);
+
 	ext_file_spec[0]=cur_dir_cont[dir_sw][dir_cpos]->file_selp;
 
 	sys_file_scan(cur_dir_cont[dir_sw][dir_cpos]->file_spec);
@@ -1902,7 +1914,8 @@ int	dir_sw,
 	strcat(ext_file_spec,cur_dir_cont[dir_sw][dir_cpos]->file_spec);
 
 	cre_s_str_desc(ext_file_spec);
-	SMG$PUT_LINE(&cur_dir_w[dir_sw][1].disp_id,&s_str_desc);
+	SMG$PUT_LINE(&cur_dir_w[dir_sw][1].disp_id,&s_str_desc,
+				&LINE_ADV,&rendition);
 }
 
 void disp_dir_cont(dir_sw)
@@ -1952,6 +1965,7 @@ int	dir_sw;
 void file_bar_on(dir_sw)
 int	dir_sw;
 {
+	int	rendition=file_rendition(dir_sw,cur_dir_parms[dir_sw].dir_cpos);
 	int	a_row=1,
 		a_col=1;
 
@@ -1961,18 +1975,20 @@ int	dir_sw;
 	SMG$CHANGE_RENDITION(&cur_dir_w[dir_sw][1].disp_id,
 				&cur_dir_parms[dir_sw].dir_wpos,&a_col,
 				&a_row,&cur_dir_w[dir_sw][1].col_qua,
-				&SMG$M_NORMAL,&SMG$M_REVERSE);
+				&rendition,&SMG$M_REVERSE);
 }
 
 void file_bar_off(dir_sw)
 int	dir_sw;
 {
+	int	rendition=file_rendition(dir_sw,cur_dir_parms[dir_sw].dir_cpos);
 	int	a_row=1,
 		a_col=1;
 
 	SMG$CHANGE_RENDITION(&cur_dir_w[dir_sw][1].disp_id,
 				&cur_dir_parms[dir_sw].dir_wpos,&a_col,
-				&a_row,&cur_dir_w[dir_sw][1].col_qua);
+				&a_row,&cur_dir_w[dir_sw][1].col_qua,
+				&rendition);
 }
 
 void prev_dir_file(dir_sw)
@@ -2275,7 +2291,10 @@ int	dir_sw;
 		if (i < cur_dir_parms[dir_sw].dir_fqua)
 					next_dir_file(dir_sw);
 		else
+		{
 			disp_file_stat(dir_sw);
+			file_bar_on(dir_sw);
+		}
 	}
 	else
 		ring_bell(1);
